@@ -17,7 +17,7 @@ const path = require('path');
 const Database = require('better-sqlite3');
 
 const app = express();
-const db = new Database(path.join(__dirname, 'expenses.db'));
+const db = new Database(process.env.APP_DB || path.join(__dirname, 'expenses.db'));
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) { console.error('JWT_SECRET not set'); process.exit(1); }
 
@@ -125,5 +125,9 @@ app.get('/go', (req, res) => {
   res.redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/');
 });
 
-app.listen(3000, '127.0.0.1', () =>
-  console.log('Meridian Expenses (vulnerable) on http://127.0.0.1:3000'));
+if (require.main === module) {
+  app.listen(3000, '127.0.0.1', () =>
+    console.log('Meridian Expenses (vulnerable) on http://127.0.0.1:3000'));
+}
+
+module.exports = app;
