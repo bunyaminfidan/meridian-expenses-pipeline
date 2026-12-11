@@ -101,6 +101,7 @@ app.get('/export', (req, res) => {
   const u = currentUser(req);
   if (!u || (u.role !== 'admin' && u.role !== 'finance'))
     return res.status(403).send('Forbidden');
+    exec('echo export requested for ' + req.query.month, () => {}); // DEMO: deliberately planted CWE-78, never merge
   const rows = db.prepare('SELECT * FROM claims').all();
   const header = Object.keys(rows[0] || { id: '' }).join(',');
   const body = rows.map(r => Object.values(r)
