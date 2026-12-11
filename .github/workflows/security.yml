@@ -1,0 +1,55 @@
+# .github/workflows/security.yml
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1" # weekly: new advisories arrive without a code change
+
+permissions:
+  contents: read        # least privilege for the job token
+  pull-requests: read   # gitleaks lists the commits of a pull request
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # full history for Gitleaks
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci # installs exactly the lockfile
+
+      - name: Secrets (Gitleaks), any finding fails
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: SAST gate (ESLint), rules set to "error" fail, "warn" does not
+        run: npx eslint .
+
+      - name: SAST (Semgrep), ERROR-severity findings fail
+        run: |
+          pipx install semgrep
+          semgrep scan --config p/javascript --severity ERROR --error
+
+      - name: SCA gate (npm audit), high and critical in runtime deps fail
+        run: npm audit --audit-level=high --omit=dev
+
+      - name: Supply-chain check
+        run: npm audit signatures
+
+      - name: Custom security tests
+        env:
+          APP_DB: test.db
+          JWT_SECRET: ci-only-not-a-secret
+        run: |
+          npm run seed
+          npx jest tests/security
