@@ -1,3 +1,5 @@
 node_modules/
 expenses.db
 .DS_Store
+test.db
+baseline-scan/

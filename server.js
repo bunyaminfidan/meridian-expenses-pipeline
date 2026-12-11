@@ -78,9 +78,13 @@ app.get('/claim/:id', (req, res) => {
 
 app.post('/claim/new', (req, res) => {
   const u = currentUser(req);
+  if (!u) return res.redirect('/login'); // CWE-862: only signed-in staff may claim
+  const amount = Number(req.body.amount);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 10000) // CWE-840: business rule
+    return res.status(400).send('Invalid amount');
   db.prepare(`INSERT INTO claims (user_id, merchant, amount, note, status)
               VALUES (?,?,?,?,'pending')`)
-    .run(u && u.uid, req.body.merchant, req.body.amount, req.body.note);
+    .run(u.uid, req.body.merchant, amount, req.body.note);
   res.redirect('/');
 });
 
