@@ -18,7 +18,8 @@ const Database = require('better-sqlite3');
 
 const app = express();
 const db = new Database(path.join(__dirname, 'expenses.db'));
-const JWT_SECRET = 'meridian-dev-key';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) { console.error('JWT_SECRET not set'); process.exit(1); }
 
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
@@ -42,7 +43,7 @@ app.get('/', (req, res) => {
   const u = currentUser(req);
   if (!u) return res.redirect('/login');
   const rows = db.prepare(
-    `SELECT * FROM claims WHERE user_id = ${u.uid} ORDER BY id DESC`).all();
+    'SELECT * FROM claims WHERE user_id = ? ORDER BY id DESC').all(u.uid);
   res.render('index', { claims: rows, user: u });
 });
 
@@ -52,21 +53,25 @@ app.post('/login', (req, res) => {
   const { username, password } = req.body;
   const row = db.prepare(
     `SELECT id, name, role FROM users
-     WHERE username = '${username}' AND password = '${md5(password || '')}'`).get();
+     WHERE username = ? AND password = ?`).get(username, md5(password || ''));
   if (!row) {
     const exists = db.prepare('SELECT 1 FROM users WHERE username = ?').get(username);
     return res.redirect('/login?e=' + encodeURIComponent(
       exists ? 'Wrong password.' : 'No such user.'));
   }
-  const token = jwt.sign({ uid: row.id, name: row.name, role: row.role }, JWT_SECRET);
-  res.cookie('token', token);
+  const token = jwt.sign({ uid: row.id, name: row.name, role: row.role }, JWT_SECRET, { expiresIn: '1h' });
+  res.cookie('token', token, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production' });
   res.redirect('/');
 });
 
 app.get('/logout', (req, res) => { res.clearCookie('token'); res.redirect('/login'); });
 
 app.get('/claim/:id', (req, res) => {
+  const u = currentUser(req);
+  if (!u) return res.redirect('/login');
   const row = db.prepare('SELECT * FROM claims WHERE id = ?').get(req.params.id);
+  if (row && row.user_id !== u.uid && u.role !== 'admin' && u.role !== 'finance')
+    return res.status(403).send('Forbidden');
   if (!row) return res.status(404).send('Not found');
   res.render('claim', { c: row });
 });
@@ -80,32 +85,45 @@ app.post('/claim/new', (req, res) => {
 });
 
 app.get('/receipt', (req, res) => {
-  res.sendFile(path.join(__dirname, 'receipts', req.query.f || ''));
+  const u = currentUser(req);
+  if (!u) return res.redirect('/login');
+  const dir = path.join(__dirname, 'receipts');
+  const file = path.resolve(dir, path.basename(req.query.f || ''));
+  if (!file.startsWith(dir + path.sep)) return res.status(400).send('Invalid file');
+  res.sendFile(file);
 });
 
 app.get('/export', (req, res) => {
-  const month = req.query.month || '2026-09';
-  const out = `/tmp/expenses-${month}.csv`;
-  exec(`sqlite3 ${path.join(__dirname, 'expenses.db')} '.mode csv' '.once ${out}' 'SELECT * FROM claims'`,
-    () => res.download(out));
+  const u = currentUser(req);
+  if (!u || (u.role !== 'admin' && u.role !== 'finance'))
+    return res.status(403).send('Forbidden');
+  const rows = db.prepare('SELECT * FROM claims').all();
+  const header = Object.keys(rows[0] || { id: '' }).join(',');
+  const body = rows.map(r => Object.values(r)
+    .map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="expenses.csv"');
+  res.send(header + '\n' + body);
 });
 
 app.post('/profile', (req, res) => {
   const u = currentUser(req);
-  const fields = Object.keys(req.body).map((k) => `${k} = '${req.body[k]}'`).join(', ');
-  db.exec(`UPDATE users SET ${fields} WHERE id = ${u.uid}`);
+  if (!u) return res.redirect('/login');
+  db.prepare('UPDATE users SET name = ? WHERE id = ?').run(req.body.name, u.uid);
   res.redirect('/');
 });
 
 app.get('/admin/users', (req, res) => {
+  const u = currentUser(req);
+  if (!u || u.role !== 'admin') return res.status(403).send('Forbidden');
   const rows = db.prepare('SELECT id, username, name, role FROM users').all();
   res.render('admin', { users: rows });
 });
 
-app.get('/go', (req, res) => res.redirect(req.query.next || '/'));
-
-app.get('/debug/config', (req, res) =>
-  res.json({ jwtSecret: JWT_SECRET, db: path.join(__dirname, 'expenses.db'), node: process.version }));
+app.get('/go', (req, res) => {
+  const next = req.query.next || '/';
+  res.redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/');
+});
 
 app.listen(3000, '127.0.0.1', () =>
   console.log('Meridian Expenses (vulnerable) on http://127.0.0.1:3000'));
